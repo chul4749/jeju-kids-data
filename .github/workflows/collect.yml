@@ -14,6 +14,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write   # 아래 Keep schedule alive 단계가 이 워크플로를 다시 켜 두는 데 필요
 
 concurrency:
   group: collect
@@ -25,9 +26,16 @@ jobs:
     timeout-minutes: 170
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # 저장소에 60일 동안 커밋이 없으면 GitHub가 예약 실행을 끈다. 돌 때마다 다시 켜 두어 기한을 늘린다.
+      # 실패해도 수집은 계속한다.
+      - name: Keep schedule alive
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/collect.yml/enable"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -58,5 +66,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      # 가끔 GitHub가 방금 올린 결과물을 못 찾아 배포가 실패한다(11~12월 6번). 30초 뒤 한 번 더 시도한다.
       - id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before retry
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 30
+      - id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
